@@ -241,3 +241,25 @@ variation. The same-session llama.cpp medians were 136.64 ms TTFT,
 [Control](experiments/chunk128-control.json) |
 [Candidate](experiments/chunk256-candidate.json) |
 [Golden output](experiments/chunk256-golden.jsonl)
+
+## P06 - Persistent FP32 prefill weights
+
+- Baseline commit 3675e98. Previous profiling attributed 67.95 ms to
+  repeated unpacking during 512-token prefill.
+- Hypothesis. Holding dequantized FP32 layer matrices in the device arena
+  reduces TTFT by eliminating repeated prefill weight expansion.
+- Change tested. A temporary opt-in path allocated an additional FP32 copy
+  of packed layer matrices and expanded them once at load. The packed
+  matrices remained available for decode.
+- Correctness. The first golden case failed. Its 64-token sequence diverged
+  and the maximum relative logit-gap error was 8.3853. A follow-up diagnostic
+  found the first value of blk.0.attn_gate.weight differed between the cached
+  GPU expansion (0) and CPU decoding (-0.031130). Root cause remains
+  unconfirmed. CUDA operation tests passed, which did not exercise this
+  load-time caching path.
+- Decision REJECT pending a fix. The candidate was removed from the
+  inference path after failing the correctness gate. No performance timing
+  was collected. The existing memory budget and inference paths remain.
+  The incomplete golden output is retained as diagnostic evidence.
+
+[Failed first golden case](experiments/cached-prefill-golden.jsonl)
