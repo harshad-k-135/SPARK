@@ -9,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -232,6 +233,7 @@ struct GpuModel::Impl {
     DecodeGraph graph_mode;
     PrefillBuffers prefill_buffers{};
     bool q6_block_gemv, q4_block_gemv;
+    bool batch_attention = false;
     std::unique_ptr<Blas> prefill_blas;
     CUdeviceptr half_input = 0;
     CUdeviceptr cursor = 0;
@@ -241,6 +243,10 @@ struct GpuModel::Impl {
          DecodeGraph mode, bool packed, bool batch_prefill, bool use_q6_block_gemv, bool fp16_prefill, bool use_q4_block_gemv)
         : profile(trace), capacity(static_cast<int>(context)), graph_mode(mode),
           q6_block_gemv(use_q6_block_gemv), q4_block_gemv(use_q4_block_gemv) {
+        const char* batch_attention_env = std::getenv("SPARK_BATCH_ATTN");
+        batch_attention = batch_attention_env && std::string_view(batch_attention_env) == "1";
+        if (batch_attention && !batch_prefill)
+            throw std::invalid_argument("SPARK_BATCH_ATTN=1 requires batched prefill");
         validate(gguf, context);
         if (fp16_prefill && (!packed || !batch_prefill))
             throw std::invalid_argument("FP16 prefill needs packed weights and batched prefill");
@@ -472,9 +478,23 @@ struct GpuModel::Impl {
             } else {
                 project_chunk(l.k, b.n, b.k, count);
                 project_chunk(l.v, b.n, b.v, count);
-                for (int i = 0; i < count; ++i)
-                    attention(l, row(b.q, i, l.q.rows), row(b.k, i, 512), row(b.v, i, 512),
-                              row(b.y, i, 2048), length + i, length + i + 1, 0);
+                if (batch_attention) {
+                    launch(kernel.norm_rope, 8, count, 256, b.q, l.qnorm.data, 512, length, base, eps, CUdeviceptr{0});
+                    launch(kernel.norm_rope, 2, count, 256, b.k, l.knorm.data, 256, length, base, eps, CUdeviceptr{0});
+                    launch(kernel.cache_kv, 2, count, 256, b.k, b.v, l.keys, l.values, length, CUdeviceptr{0});
+                    for (int i = 0; i < count; ++i) {
+                        const int position = length + i;
+                        const auto query = row(b.q, i, l.q.rows);
+                        launch(kernel.scores, position + 1, 8, 256, query, l.keys, scores,
+                               position + 1, capacity, CUdeviceptr{0});
+                        launch(kernel.read_attention, 8, 1, 256, query, l.values, scores,
+                               row(b.y, i, 2048), position + 1, capacity, CUdeviceptr{0});
+                    }
+                } else {
+                    for (int i = 0; i < count; ++i)
+                        attention(l, row(b.q, i, l.q.rows), row(b.k, i, 512), row(b.v, i, 512),
+                                  row(b.y, i, 2048), length + i, length + i + 1, 0);
+                }
             }
             project_chunk(l.out, b.y, b.p, count);
             launch(kernel.residual, 4, count, 256, b.x, b.p, hidden);
@@ -761,6 +781,30 @@ void test_qwen_cuda_ops() {
         std::ranges::copy(v, values.begin() + 512);
         expect("key cache", key_cache, keys);
         expect("value cache", value_cache, values);
+
+        // Compare a two-token batched preparation against independent launches.
+        std::vector<float> batch_input(input);
+        batch_input.insert(batch_input.end(), input.begin(), input.end());
+        const auto batch = put(batch_input), independent = put(batch_input), weight = put(w);
+        run(kernel.norm_rope, 2, 2, 256, batch, weight, 256, 5, 1e7F, eps, CUdeviceptr{0});
+        run(kernel.norm_rope, 2, 1, 256, independent, weight, 256, 5, 1e7F, eps, CUdeviceptr{0});
+        const auto second = independent + 512 * sizeof(float);
+        run(kernel.norm_rope, 2, 1, 256, second, weight, 256, 6, 1e7F, eps, CUdeviceptr{0});
+        std::vector<float> batch_expected(1024);
+        SPARK_CUDA(cuStreamSynchronize(stream.value));
+        SPARK_CUDA(cuMemcpyDtoH(batch_expected.data(), independent, batch_expected.size() * sizeof(float)));
+        expect("batched normalization and RoPE", batch, batch_expected);
+        const auto batch_keys = put(data(4 * 512)), batch_values = put(data(4 * 512));
+        const auto batch_v = put(batch_input);
+        run(kernel.cache_kv, 2, 2, 256, batch, batch_v, batch_keys, batch_values, 1, CUdeviceptr{0});
+        std::vector<float> cached(4 * 512);
+        SPARK_CUDA(cuStreamSynchronize(stream.value));
+        SPARK_CUDA(cuMemcpyDtoH(cached.data(), batch_keys, cached.size() * sizeof(float)));
+        if (!std::equal(batch_expected.begin(), batch_expected.end(), cached.begin() + 512))
+            throw std::runtime_error("batched key cache differs");
+        SPARK_CUDA(cuMemcpyDtoH(cached.data(), batch_values, cached.size() * sizeof(float)));
+        if (!std::equal(batch_input.begin(), batch_input.end(), cached.begin() + 512))
+            throw std::runtime_error("batched value cache differs");
         const auto score_gpu = arena.allocate(16 * sizeof(float));
         run(kernel.scores, 2, 8, 256, qg, key_cache, score_gpu, 2, 2, CUdeviceptr{0});
         std::array<float, 16> scores{};
