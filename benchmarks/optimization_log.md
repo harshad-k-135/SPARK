@@ -145,3 +145,35 @@ variation. The same-session llama.cpp medians were 136.64 ms TTFT,
 [Q6 control repeat](optimized-repeat-primary.json) |
 [Final full run](optimized-q4.json) |
 [Final repeat](optimized-q4-repeat-primary.json)
+
+## P03 - Batched attention preparation
+
+- Baseline commit c70657b. The prior 512-token Nsight trace attributed
+  157.38 ms to attention score and readout kernels and 17.53 ms to
+  normalization, RoPE and KV cache writes.
+- Hypothesis. Batch the three per-token normalization, RoPE and KV-write
+  launches within each prompt chunk to lower median TTFT without changing
+  causal attention or greedy output.
+- Change. Commit 9876ac8 adds the opt-in SPARK_BATCH_ATTN=1 path. Each
+  chunk batches query and key normalization and KV writes. The score and
+  readout kernels remain position-ordered and respect each causal length.
+  The existing preparation path remains the default.
+- Correctness. CUDA operation tests passed, including two-token batched
+  RoPE and cache comparisons. All 20 golden prompts matched 64 output IDs
+  and the maximum relative logit-gap error was 0.040231. All ten benchmark
+  output pairs matched llama.cpp in both runs.
+- Results. On the 512-prompt, 128-output workload with 5 warm-ups and
+  10 measured trials, median TTFT fell from 637.99 to 583.34 ms (8.57%).
+  Median prefill rose from 803.60 to 879.74 tokens/s (9.48%). Decode
+  median moved from 124.20 to 124.03 tokens/s. P95 decode latency was
+  1,048.37 versus 1,026.94 ms. Peak sampled board VRAM was 794 MiB for
+  both runs and peak process working set was 427.04 versus 427.54 MiB.
+- Decision KEEP as opt-in. Re-test other prompt lengths and hardware
+  before making this the default. Both reports were generated using the
+  same executable built from the uncommitted code later committed as
+  9876ac8. The report's spark_commit field records its parent c70657b.
+  Control used SPARK_BATCH_ATTN=0 and candidate used SPARK_BATCH_ATTN=1.
+
+[Control](experiments/attention-control.json) |
+[Candidate](experiments/attention-batched.json) |
+[Golden output](experiments/batched-attention-golden.jsonl)

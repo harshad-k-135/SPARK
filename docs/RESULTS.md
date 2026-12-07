@@ -206,3 +206,13 @@ zero errors and zero leaked bytes in the CUDA operation suite.
 [Native parity and memory tests](../benchmarks/verification/) |
 [Protocol](BENCHMARKING.md) |
 [Showcase](showcase/README.md)
+
+## Batched attention preparation experiment
+
+At 512 prompt tokens and 128 generated tokens, the opt-in batched attention
+preparation path achieved 583.34 ms median TTFT and 879.74 prompt tokens/s,
+versus 637.99 ms and 803.60 tokens/s for the retained control. Both used
+the same binary, five warm-ups and ten measured trials. The 20-prompt
+golden gate passed with 1,280 matching generated IDs. Peak sampled board
+memory was 794 MiB in both runs. The original path remains the default.
+[Experiment details and raw data](../benchmarks/optimization_log.md)
