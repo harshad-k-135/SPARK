@@ -19,6 +19,20 @@ GPU. The CPU path needs room for the expanded FP32 weights. Node.js is
 used for the comparisons and browser captures. Python and the API
 requirements are needed for the local dashboard.
 
+## Setup on Windows
+
+Run the checks and build with your local GGUF path. Add
+`-InstallDependencies` to install the API requirements using the chosen
+Python interpreter. Add `-Launch` to start the dashboard after setup.
+
+```powershell
+powershell -File scripts/setup.ps1 -Model 'PATH\TO\Qwen.gguf' -InstallDependencies -Launch
+```
+
+The script checks the NVIDIA driver, CUDA toolkit, device allocation,
+compiler, Python dependencies, optional llama.cpp server, build, and GGUF
+inspection. See [environment notes](docs/ENVIRONMENT.md) for MinGW setup.
+
 ## Build and inspect
 
 ```powershell
