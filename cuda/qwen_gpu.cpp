@@ -187,7 +187,7 @@ struct Kernels {
 };
 
 constexpr int hidden = 1024, width = 3584, vocab = 248320;
-constexpr int prefill_chunk_size = 128;
+constexpr int default_prefill_chunk_size = 128;
 constexpr int max_layer_matrix = 6144 * hidden;
 constexpr int prefill_channels = 3 * hidden + 6144 + 2 * 512 + 2 * 2048 + 2 * width + 2 * 16;
 
@@ -236,6 +236,7 @@ struct GpuModel::Impl {
     PrefillBuffers prefill_buffers{};
     bool q6_block_gemv, q4_block_gemv;
     bool batch_attention = false, parallel_attention = false;
+    int prefill_chunk_size = default_prefill_chunk_size;
     CUdeviceptr prefill_score_buffer = 0;
     std::unique_ptr<Blas> prefill_blas;
     CUdeviceptr half_input = 0;
@@ -246,6 +247,14 @@ struct GpuModel::Impl {
          DecodeGraph mode, bool packed, bool batch_prefill, bool use_q6_block_gemv, bool fp16_prefill, bool use_q4_block_gemv)
         : profile(trace), capacity(static_cast<int>(context)), graph_mode(mode),
           q6_block_gemv(use_q6_block_gemv), q4_block_gemv(use_q4_block_gemv) {
+        const char* chunk_env = std::getenv("SPARK_PREFILL_CHUNK");
+        if (chunk_env) {
+            const std::string_view value(chunk_env);
+            if (value == "128") prefill_chunk_size = 128;
+            else if (value == "256") prefill_chunk_size = 256;
+            else throw std::invalid_argument("SPARK_PREFILL_CHUNK must be 128 or 256");
+            if (!batch_prefill) throw std::invalid_argument("SPARK_PREFILL_CHUNK requires batched prefill");
+        }
         const char* batch_attention_env = std::getenv("SPARK_BATCH_ATTN");
         batch_attention = batch_attention_env && std::string_view(batch_attention_env) == "1";
         const char* parallel_attention_env = std::getenv("SPARK_PARALLEL_ATTN");
