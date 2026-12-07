@@ -160,6 +160,45 @@ extern "C" __global__ void read_attention(const float* q, const float* values,
     out[h * 256 + i] = total / mass * sigmoid(q[h * 512 + 256 + i]);
 }
 
+// Prefill grids map y to (prompt token, query head) for score computation
+// and to prompt token for readout. Each 256-thread block handles one head
+// or one key row. The 256 lanes match the Qwen head width.
+extern "C" __global__ void prefill_scores(const float* q, const float* keys, float* score,
+                                           int start, int stride) {
+    const int token = blockIdx.y / 8, h = blockIdx.y % 8;
+    const int t = blockIdx.x, i = threadIdx.x;
+    if (t > start + token) return;
+    __shared__ float scratch[256];
+    float product = q[token * 4096 + h * 512 + i] * keys[t * 512 + (h / 4) * 256 + i];
+    float result = sum_block(product, scratch) / 16.f;
+    if (i == 0) score[(token * 8 + h) * stride + t] = result;
+}
+
+extern "C" __global__ void prefill_read(const float* q, const float* values,
+                                         const float* score, float* out, int start, int stride) {
+    const int token = blockIdx.y, h = blockIdx.x, i = threadIdx.x;
+    const int length = start + token + 1;
+    const float* row = score + (token * 8 + h) * stride;
+    __shared__ float scratch[256];
+    float highest = -3.402823466e+38F;
+    for (int t = i; t < length; t += 256) highest = fmaxf(highest, row[t]);
+    scratch[i] = highest;
+    __syncthreads();
+    for (int half = 128; half; half /= 2) {
+        if (i < half) scratch[i] = fmaxf(scratch[i], scratch[i + half]);
+        __syncthreads();
+    }
+    highest = scratch[0];
+    __syncthreads();
+    float mass = 0;
+    for (int t = i; t < length; t += 256) mass += expf(row[t] - highest);
+    mass = sum_block(mass, scratch);
+    float total = 0;
+    for (int t = 0; t < length; ++t)
+        total += expf(row[t] - highest) * values[t * 512 + (h / 4) * 256 + i];
+    out[token * 2048 + h * 256 + i] = total / mass * sigmoid(q[token * 4096 + h * 512 + 256 + i]);
+}
+
 // Packed rows follow GGUF blocks. Each warp owns one output row, and four
 // independent warps share a block. Thirty-two contiguous input lanes share
 // K-quant scale metadata and avoid writing a dequantized matrix.
