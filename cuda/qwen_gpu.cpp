@@ -163,6 +163,7 @@ struct Graphs {
 struct Matrix {
     CUdeviceptr data = 0;
     int cols = 0, rows = 0, bytes = 0, type = 0;
+    CUdeviceptr prefill_data = 0;
 };
 struct Layer {
     Matrix norm, post, up, gate, down, q, k, v, out, qnorm, knorm;
@@ -247,6 +248,10 @@ struct GpuModel::Impl {
          DecodeGraph mode, bool packed, bool batch_prefill, bool use_q6_block_gemv, bool fp16_prefill, bool use_q4_block_gemv)
         : profile(trace), capacity(static_cast<int>(context)), graph_mode(mode),
           q6_block_gemv(use_q6_block_gemv), q4_block_gemv(use_q4_block_gemv) {
+        const char* cache_env = std::getenv("SPARK_CACHE_PREFILL");
+        const bool cache_prefill = cache_env && std::string_view(cache_env) == "1";
+        if (cache_prefill && (!packed || !batch_prefill || fp16_prefill))
+            throw std::invalid_argument("SPARK_CACHE_PREFILL=1 requires packed FP32 batched prefill");
         const char* chunk_env = std::getenv("SPARK_PREFILL_CHUNK");
         if (chunk_env) {
             const std::string_view value(chunk_env);
@@ -285,6 +290,8 @@ struct GpuModel::Impl {
             if (elements > (std::numeric_limits<std::size_t>::max() - budget - 256) / sizeof(float))
                 throw std::runtime_error("model exceeds CUDA address space");
             budget += (packed ? t.bytes : elements * sizeof(float)) + 256;
+            if (cache_prefill && name.starts_with("blk.") && t.type != 0 && t.rank == 2 && t.shape[1] > 1)
+                budget += elements * sizeof(float) + 256;
         }
         arena = std::make_unique<DeviceArena>(budget);
         std::ifstream file(path, std::ios::binary);
@@ -303,8 +310,29 @@ struct GpuModel::Impl {
                     throw std::runtime_error("unsupported GPU packed type for " + name);
                 const auto gpu = arena->allocate(packed.size());
                 SPARK_CUDA(cuMemcpyHtoD(gpu, packed.data(), packed.size()));
-                return Matrix{gpu, columns, rows, static_cast<int>(packed.size() / rows),
+                Matrix matrix{gpu, columns, rows, static_cast<int>(packed.size() / rows),
                               static_cast<int>(t.type)};
+                if (cache_prefill && name.starts_with("blk.") && t.type != 0 && t.rank == 2 && rows > 1) {
+                    matrix.prefill_data = buffer(static_cast<std::size_t>(columns) * rows);
+                    // The pageable upload above can still be pending on the legacy stream.
+                    // Complete it before the non-blocking inference stream reads the weights.
+                    SPARK_CUDA(cuCtxSynchronize());
+                    launch(kernel.unpack_matrix, (columns + 255) / 256, rows, 256,
+                           gpu, matrix.prefill_data, columns, matrix.bytes, matrix.type);
+                    SPARK_CUDA(cuStreamSynchronize(stream.value));
+                    if (std::getenv("SPARK_VERIFY_CACHE")) {
+                        std::vector<float> actual(static_cast<std::size_t>(columns) * rows);
+                        std::vector<float> expected(columns);
+                        SPARK_CUDA(cuMemcpyDtoH(actual.data(), matrix.prefill_data, actual.size() * sizeof(float)));
+                        for (int row = 0; row < rows; ++row) {
+                            unpack_gguf_row(t.type, std::span(packed).subspan(row * matrix.bytes, matrix.bytes), expected);
+                            for (int col = 0; col < columns; ++col)
+                                if (std::abs(actual[static_cast<std::size_t>(row) * columns + col] - expected[col]) > 1e-5F)
+                                    throw std::runtime_error("cached unpack mismatch for " + name);
+                        }
+                    }
+                }
+                return matrix;
             }
             std::vector<float> values(static_cast<std::size_t>(columns) * rows);
             const auto row_bytes = packed.size() / rows;
@@ -454,10 +482,14 @@ struct GpuModel::Impl {
         if (matrix.type != 0) {
             if (matrix.cols * matrix.rows > max_layer_matrix || matrix.cols > width)
                 throw std::logic_error("prefill projection exceeds unpack scratch");
-            weights = prefill_buffers.weights;
-            const auto unpack = half_input ? kernel.unpack_matrix_half : kernel.unpack_matrix;
-            launch(unpack, (matrix.cols + 255) / 256, matrix.rows, 256,
-                   matrix.data, weights, matrix.cols, matrix.bytes, matrix.type);
+            if (matrix.prefill_data) {
+                weights = matrix.prefill_data;
+            } else {
+                weights = prefill_buffers.weights;
+                const auto unpack = half_input ? kernel.unpack_matrix_half : kernel.unpack_matrix;
+                launch(unpack, (matrix.cols + 255) / 256, matrix.rows, 256,
+                       matrix.data, weights, matrix.cols, matrix.bytes, matrix.type);
+            }
             if (half_input) {
                 const int elements = matrix.cols * tokens;
                 launch(kernel.to_half, (elements + 255) / 256, 1, 256, in, half_input, elements);
