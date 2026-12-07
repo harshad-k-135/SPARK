@@ -216,3 +216,12 @@ the same binary, five warm-ups and ten measured trials. The 20-prompt
 golden gate passed with 1,280 matching generated IDs. Peak sampled board
 memory was 794 MiB in both runs. The original path remains the default.
 [Experiment details and raw data](../benchmarks/optimization_log.md)
+
+## Parallel causal prefill attention experiment
+
+With 512 input tokens and 128 generated tokens, opt-in parallel prefill
+attention reduced median TTFT from 652.75 ms to 538.95 ms across ten
+measured trials, compared with 144.07 ms for llama.cpp in the candidate
+run. All 20 golden prompts and all ten head-to-head generated sequences
+matched. Median sampled GPU board memory increased from 794 to 802 MiB.
+[Protocol, P95, and raw trial data](../benchmarks/optimization_log.md)

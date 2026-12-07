@@ -177,3 +177,39 @@ variation. The same-session llama.cpp medians were 136.64 ms TTFT,
 [Control](experiments/attention-control.json) |
 [Candidate](experiments/attention-batched.json) |
 [Golden output](experiments/batched-attention-golden.jsonl)
+
+## P04 - Parallel causal attention across a prefill chunk
+
+- Baseline commit b6ec182. An earlier 512-token CUDA trace recorded
+  94.10 ms in score kernels and 63.29 ms in attention readout.
+- Hypothesis. Compute causal attention for all prompt positions in a chunk
+  with two launches per layer to reduce TTFT. Each position attends only to
+  keys at or before its absolute position.
+- Change. Commit 9a38da7 adds SPARK_PARALLEL_ATTN=1, requiring
+  SPARK_BATCH_ATTN=1. A preallocated score buffer holds a separate row for
+  each token and query head. The existing serial score and readout path
+  remains the default. This is parallel attention over the existing FP32
+  layout and is not a tiled FlashAttention implementation.
+- Correctness. CUDA causal attention passed a CPU-reference unit test for
+  two positions and the complete CUDA operation suite passed. All 20
+  golden prompts matched 64 generated IDs, with maximum logit-gap error
+  0.040231. Both benchmark configurations matched llama.cpp for all ten
+  measured 128-token outputs.
+- Results. Five warm-ups and ten trials at 512 input and 128 output tokens.
+  Median TTFT fell from 652.75 to 538.95 ms (17.43%). Median prefill rose
+  from 786.46 to 953.81 tokens/s (21.28%). Median decode was 113.33 versus
+  112.71 tokens/s. P95 decode latency was 1122.99 versus 1130.77 ms.
+  Peak sampled GPU board memory rose from 794 to 802 MiB. Peak sampled
+  process working set moved from 427.82 to 427.38 MiB. llama.cpp measured
+  144.07 ms TTFT and 125.25 decode tokens/s during the candidate comparison.
+- Decision KEEP as opt-in. The 512-token workload improved, while the
+  score buffer consumes 8 MiB at a 2048-token context and scales with
+  configured context. Benchmark other context lengths before choosing a
+  default. Both reports used the same executable built from the uncommitted
+  source later committed as 9a38da7. Their spark_commit field records the
+  parent b6ec182. Both used SPARK_BATCH_ATTN=1, with
+  SPARK_PARALLEL_ATTN=0 for control and =1 for candidate.
+
+[Control](experiments/parallel-attention-control.json) |
+[Candidate](experiments/parallel-attention-candidate.json) |
+[Golden output](experiments/parallel-attention-golden.jsonl)
