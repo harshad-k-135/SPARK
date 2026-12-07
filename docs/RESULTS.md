@@ -225,3 +225,10 @@ measured trials, compared with 144.07 ms for llama.cpp in the candidate
 run. All 20 golden prompts and all ten head-to-head generated sequences
 matched. Median sampled GPU board memory increased from 794 to 802 MiB.
 [Protocol, P95, and raw trial data](../benchmarks/optimization_log.md)
+
+## 256-token prefill experiment
+
+The opt-in 256-token chunk measured 517.09 ms median TTFT at 512 input
+tokens versus 535.72 ms for a fresh 128-token control. llama.cpp measured
+137.03 ms in the same candidate comparison. All 20 golden prompts passed.
+[Trial data and memory trade-off](../benchmarks/optimization_log.md)

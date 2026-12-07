@@ -213,3 +213,31 @@ variation. The same-session llama.cpp medians were 136.64 ms TTFT,
 [Control](experiments/parallel-attention-control.json) |
 [Candidate](experiments/parallel-attention-candidate.json) |
 [Golden output](experiments/parallel-attention-golden.jsonl)
+
+## P05 - Larger prefill chunks
+
+- Baseline commit 0dee734. The 512-token prefill profile recorded
+  137.85 ms in the main FP32 GEMM kernel and 67.95 ms in weight unpacking.
+- Hypothesis. Increasing chunks from 128 to 256 tokens reduces repeated
+  matrix unpacking and launch overhead and improves median TTFT.
+- Change. Commit 0fd9ece adds SPARK_PREFILL_CHUNK=256. Scratch buffers and
+  score storage scale with the selected chunk size. The default stays 128.
+- Correctness. CUDA operation tests passed. All 20 golden prompts matched
+  64 generated IDs, with maximum first-logit gap error 0.040228. All ten
+  measured output pairs matched llama.cpp in both configurations.
+- Results. On 512 input and 128 output tokens, five warm-ups and ten trials,
+  median TTFT decreased from 535.72 to 517.09 ms (3.48%). Median prefill
+  rose from 958.93 to 992.58 tokens/s (3.51%). Median decode moved from
+  113.23 to 113.53 tokens/s and P95 decode latency from 1126.90 to
+  1126.01 ms. Peak board VRAM increased from 802 to 820 MiB and process
+  working set was 427.19 versus 427.30 MiB. In the candidate run llama.cpp
+  measured 137.03 ms median TTFT and 123.81 tokens/s decode.
+- Decision KEEP as opt-in. Both reports used the same binary compiled from
+  the source later committed as 0fd9ece. Their recorded spark_commit is
+  parent 0dee734. Both enabled SPARK_BATCH_ATTN and SPARK_PARALLEL_ATTN.
+  Only SPARK_PREFILL_CHUNK differed. Benchmark other lengths before choosing
+  a default.
+
+[Control](experiments/chunk128-control.json) |
+[Candidate](experiments/chunk256-candidate.json) |
+[Golden output](experiments/chunk256-golden.jsonl)
