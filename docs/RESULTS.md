@@ -232,3 +232,12 @@ The opt-in 256-token chunk measured 517.09 ms median TTFT at 512 input
 tokens versus 535.72 ms for a fresh 128-token control. llama.cpp measured
 137.03 ms in the same candidate comparison. All 20 golden prompts passed.
 [Trial data and memory trade-off](../benchmarks/optimization_log.md)
+
+## GPU-resident prefill weight experiment
+
+Caching expanded FP32 projection weights on the GPU reduced median
+512-token TTFT from 534.52 to 487.35 ms, with sampled peak board VRAM
+rising from 820 to 2716 MiB. llama.cpp measured 139.41 ms on the same
+candidate comparison. The full 20-prompt golden set passed. This path is
+opt-in using SPARK_CACHE_PREFILL=1 and remains subject to the memory
+budget. [Experiment and raw trials](../benchmarks/optimization_log.md)

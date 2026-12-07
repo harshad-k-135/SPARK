@@ -263,3 +263,38 @@ variation. The same-session llama.cpp medians were 136.64 ms TTFT,
   The incomplete golden output is retained as diagnostic evidence.
 
 [Failed first golden case](experiments/cached-prefill-golden.jsonl)
+
+## P07 - Persistent GPU prefill weights with synchronized upload
+
+- Baseline commit 8d66b61. The earlier 512-token profile attributed
+  67.95 ms to repeated packed-weight expansion during prefill.
+- Hypothesis. Retaining expanded FP32 layer projections in the GPU arena
+  will lower TTFT by eliminating per-chunk weight expansion.
+- Change. Commit 22dd12a adds SPARK_CACHE_PREFILL=1 for packed FP32 batched
+  prefill. Packed weights stay available for decode. A load-time CUDA
+  context synchronization orders each pageable host upload before expansion
+  on the non-blocking stream. The earlier P06 error was caused by expanding
+  before the upload completed.
+- Correctness. An explicit diagnostic compared every cached matrix with
+  CPU decoding. CUDA operation tests and all 20 golden prompts passed.
+  Maximum logit-gap error was 0.040228. Both head-to-head runs matched
+  llama.cpp for all ten measured 128-token sequences.
+- Results. Five warm-ups and ten trials, 512 prompt and 128 output tokens.
+  Median TTFT decreased from 534.52 to 487.35 ms (8.83%). Median prefill
+  increased from 960.66 to 1054.41 tokens/s (9.76%). Median decode was
+  113.45 versus 113.52 tokens/s. P95 decode latency was 1128.80 versus
+  1123.36 ms. Median sampled board VRAM increased from 820 to 2716 MiB.
+  Peak sampled process RAM was 427.38 versus 427.11 MiB. Process-ready
+  load time was 2100.92 versus 2143.65 ms, one observation each.
+  llama.cpp in the candidate run measured 139.41 ms TTFT and 124.63
+  decode tokens/s, with 802 MiB sampled peak board VRAM.
+- Decision KEEP as an opt-in for workloads where the extra VRAM is
+  available. The standard memory budget is enforced. Both runs used
+  the same executable built from the source later committed as 22dd12a.
+  The raw reports identify its parent 8d66b61. Both enabled batched and
+  parallel attention and 256-token chunks. SPARK_CACHE_PREFILL alone
+  differed between the paired runs.
+
+[Control](experiments/cache-fixed-control.json) |
+[Candidate](experiments/cache-fixed-candidate.json) |
+[Golden output](experiments/cached-prefill-fixed-golden.jsonl)
