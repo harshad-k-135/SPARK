@@ -35,6 +35,8 @@ SNAPSHOTS = {
     "mission-repeat": ROOT / "benchmarks" / "optimized-repeat-primary.json",
     "optimized-q4": ROOT / "benchmarks" / "optimized-q4.json",
     "repeat-q4": ROOT / "benchmarks" / "optimized-q4-repeat-primary.json",
+    "recurrent-prefill": ROOT / "benchmarks" / "experiments" / "recurrent-chunk-candidate.json",
+    "recurrent-prefill-repeat": ROOT / "benchmarks" / "experiments" / "recurrent-chunk-repeat.json",
 }
 
 
@@ -295,6 +297,7 @@ async def experiment_history():
         "q6-block-gemv": "Q6_K block GEMV",
         "fp16-prefill": "FP16 prefill GEMM",
         "q4-block-gemv": "Q4_K block GEMV",
+        "recurrent-prefill": "Chunked recurrent prefill",
     }
     result = []
     with connection() as db:
