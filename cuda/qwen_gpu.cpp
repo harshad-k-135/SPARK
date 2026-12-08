@@ -262,7 +262,8 @@ struct GpuModel::Impl {
             const std::string_view value(chunk_env);
             if (value == "128") prefill_chunk_size = 128;
             else if (value == "256") prefill_chunk_size = 256;
-            else throw std::invalid_argument("SPARK_PREFILL_CHUNK must be 128 or 256");
+            else if (value == "512") prefill_chunk_size = 512;
+            else throw std::invalid_argument("SPARK_PREFILL_CHUNK must be 128, 256, or 512");
             if (!batch_prefill) throw std::invalid_argument("SPARK_PREFILL_CHUNK requires batched prefill");
         }
         const char* batch_attention_env = std::getenv("SPARK_BATCH_ATTN");
