@@ -1,0 +1,40 @@
+﻿
+NOTICE: Existing SQLite export found: build/latest-prefill-profile.sqlite
+        It is assumed file was previously exported from: build/latest-prefill-profile.nsys-rep
+        Consider using --force-export=true if needed.
+
+Processing [build/latest-prefill-profile.sqlite] with [C:\Program Files\NVIDIA Corporation\Nsight Systems 2024.6.2\host-windows-x64\reports\cuda_gpu_kern_sum.py]... 
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+31.9,94634172,54,1752484.7,2099088.0,983951,2124929,502484.5,prefill_delta
+27.1,80375782,18,4465321.2,4409507.0,2623944,6442530,1608053.1,prefill_scores_warp
+5.5,16258290,150,108388.6,126178.0,16832,189443,45380.7,unpack_matrix_half
+5.4,16045844,72,222858.9,221299.5,89058,360101,134354.5,ampere_s16816gemm_fp16_256x128_ldg8_stages_32x3_tn
+5.1,15116998,18,839833.2,867565.5,401734,1258931,354674.4,prefill_read
+4.2,12388092,96,129042.6,129154.0,127138,130594,789.8,ampere_s1688gemm_fp16_128x128_ldg8_stages_32x1_tn
+4.1,12121201,96,126262.5,125441.5,91809,167874,32483.4,ampere_s16816gemm_fp16_128x64_ldg8_tn
+2.4,7236628,90,80407.0,74465.0,45505,126050,25501.8,ampere_s16816gemm_fp16_64x128_ldg8_stages_32x6_tn
+2.0,5810356,450,12911.9,11104.0,2592,36128,9389.6,to_half
+1.8,5308660,54,98308.5,117426.0,56993,119010,27899.9,prefill_convolve
+1.7,4957011,70,70814.4,37088.5,4992,1443382,237209.6,q6_block_matvec
+1.5,4487771,190,23619.8,26720.0,5888,30336,6047.8,q4_block_matvec
+1.4,4241188,120,35343.2,33072.5,1696,71713,30671.1,swiglu
+0.9,2752714,48,57348.2,55296.5,40545,73153,14511.1,ampere_s16816gemm_fp16_128x64_ldg8_stages_32x6_tn
+0.7,2145571,12,178797.6,178867.0,177923,179331,461.1,void cutlass::Kernel2<cutlass_80_tensorop_s16816gemm_f16_128x256_32x3_tn_align8>(T1::Params)
+0.7,2120679,240,8836.2,6624.0,1088,18336,7315.2,residual
+0.7,2089790,42,49756.9,60321.0,18017,66177,19536.6,packed_matvec
+0.6,1728663,242,7143.2,7072.5,3008,13024,3677.4,rms
+0.3,995499,72,13826.4,13584.0,9600,18273,4046.6,ampere_sgemm_32x128_tn
+0.3,890030,12,74169.2,74145.0,74050,74401,94.6,scores
+0.3,837261,60,13954.4,9600.0,2016,39936,14248.3,norm_rope
+0.3,746923,12,62243.6,62257.0,61441,63489,667.8,read_attention
+0.2,733898,642,1143.1,1120.0,1120,2208,69.3,packed_embedding
+0.2,655496,24,27312.3,27344.0,26880,27840,233.8,ampere_s16816gemm_fp16_64x64_sliced1x2_ldg8_stages_64x5_tn
+0.2,553899,36,15386.1,15328.5,14785,16129,345.8,delta
+0.1,290693,36,8074.8,7937.0,6304,9568,1245.0,ampere_sgemm_32x32_sliced1x4_tn
+0.1,212262,108,1965.4,2112.0,1472,2304,241.0,"void cublasLt::splitKreduce_kernel<(int)32, (int)16, int, float, float, float, float, (bool)0, float, float, float, (bool)1, (bool)0, (bool)0>(cublasLt::cublasSplitKParams<T6>, const T4 *, const T10 *, T9 *, T5 *, const T6 *, const T6 *, const T11 *, const T4 *, T11 *, void *, long long, T6 *, int *, T6 *, T6 *, const T6 *, const T6 *, const T6 *, const T6 *, const T6 *)"
+0.1,187648,30,6254.9,6032.0,1088,12064,4737.2,cache_kv
+0.1,164355,12,13696.3,13936.0,12672,14017,469.6,ampere_s16816gemm_fp16_64x64_ldg8_stages_64x5_tn
+0.1,157187,72,2183.2,2176.0,2080,2304,56.4,"void dot_kernel<float, (int)128, (int)0, cublasDotParams<cublasGemvTensorStridedBatched<const float>, cublasGemvTensorStridedBatched<float>>>(T4)"
+0.0,92288,72,1281.8,1280.0,1248,1312,13.0,"void reduce_1Block_kernel<float, (int)128, (int)7, cublasGemvTensorStridedBatched<float>, cublasGemvTensorStridedBatched<const float>, cublasGemvTensorStridedBatched<float>>(const T1 *, T1, T4, int, const T1 *, T1, T5, T6, cublasPointerMode_t, cublasLtEpilogue_t, cublasGemvTensorStridedBatched<const biasType<T6::value_type, T1>::type>)"
+0.0,90627,36,2517.4,2496.5,2432,2624,62.6,convolve
+

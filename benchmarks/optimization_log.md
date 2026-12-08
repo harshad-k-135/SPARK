@@ -400,3 +400,23 @@ variation. The same-session llama.cpp medians were 136.64 ms TTFT,
 [Control](experiments/warp-scores-control.json) |
 [Candidate](experiments/warp-scores-candidate.json) |
 [Golden output](experiments/warp-scores-golden.jsonl)
+
+## P11 - Cache FP16 prefill projection weights
+
+- Baseline source `157f928`, with batched attention, parallel attention, 256-token chunks, FP32 cache, recurrent chunks, warp scores, Q4/Q6 GEMV and bucketed graphs. The candidate binary includes the isolated FP16 cache change in `cuda/qwen_gpu.cpp`.
+- Bottleneck and hypothesis. Earlier profiling found prefill matrix multiplication expensive. Caching half-precision weights and using FP16 GEMM operands with FP32 accumulation may lower prefill time and VRAM.
+- Correctness. All 20 golden prompts and 64 continuation tokens per prompt matched the FP32 reference. All ten benchmark sequences matched llama.cpp. Packed weights, recurrence and sampling CPU unit tests passed. The cache option is selected with `SPARK_CACHE_PREFILL=1` and `--fp16-prefill`. `SPARK_VERIFY_CACHE` currently applies to FP32 caches only.
+- Results. 512 prompt tokens, 128 output tokens, 5 warmups and 10 measured trials. FP32 control versus FP16 candidate median TTFT 269.91 to 196.84 ms (-27.1%), prefill 1908.61 to 2626.47 tokens/s (+37.6%), decode 113.34 to 113.93 tokens/s, P95 decode 1124.34 to 1121.02 ms, sampled median peak board VRAM 2749 to 1833 MiB. Same-session llama.cpp for the candidate was 141.09 ms TTFT and 126.10 decode tokens/s. Trials are sequential and laptop clocks may vary.
+- Decision **KEEP as opt-in** for lower measured prefill latency and memory. The original FP32 cache remains available.
+- Fresh Nsight Systems capture `build/latest-prefill-profile.nsys-rep` used the candidate with a repeated prompt and two output tokens. Across the full process including cache construction and prefill, `prefill_delta` totaled 94.63 ms, `prefill_scores_warp` 80.38 ms, and `unpack_matrix_half` 16.26 ms. These totals include initialization and are not per-request timings. CPU scheduling trace was unavailable without administrator privileges.
+
+[FP32 control](experiments/cached-fp16-control.json) | [FP16 candidate](experiments/cached-fp16-candidate.json) | [Golden output](experiments/cached-fp16-golden.jsonl)
+
+## D04 - Current bucketed decode graph comparison
+
+- Baseline and change. Same binary and FP32 cache settings as P11 control. Compare graph replay enabled versus disabled with all other flags unchanged.
+- Correctness. The graph-on run passed 20 golden prompts with 64 matching continuation tokens per prompt. Both benchmark configurations matched llama.cpp for all ten measured sequences.
+- Results. Five warmups and ten trials at 512 prompt and 128 output tokens. Graph off versus on median decode 76.65 to 113.34 tokens/s (+47.9%), P95 decode latency 1715.46 to 1124.34 ms, sampled median peak VRAM 2713 to 2749 MiB. Graph-on TTFT 269.91 ms versus 268.65 ms off. Trials were sequential.
+- Decision **KEEP** bucketed graphs. The earlier 113.71 tokens/s comparison already used them.
+
+[Graphs off](experiments/current-graphs-off.json) | [Graphs on](experiments/cached-fp16-control.json) | [Golden output](experiments/current-graphs-golden.jsonl)

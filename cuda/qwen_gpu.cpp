@@ -256,8 +256,10 @@ struct GpuModel::Impl {
             throw std::invalid_argument("SPARK_RECURRENT_CHUNK=1 requires batched prefill");
         const char* cache_env = std::getenv("SPARK_CACHE_PREFILL");
         const bool cache_prefill = cache_env && std::string_view(cache_env) == "1";
-        if (cache_prefill && (!packed || !batch_prefill || fp16_prefill))
-            throw std::invalid_argument("SPARK_CACHE_PREFILL=1 requires packed FP32 batched prefill");
+        if (cache_prefill && (!packed || !batch_prefill))
+            throw std::invalid_argument("SPARK_CACHE_PREFILL=1 requires packed batched prefill");
+        if (cache_prefill && fp16_prefill && std::getenv("SPARK_VERIFY_CACHE"))
+            throw std::invalid_argument("SPARK_VERIFY_CACHE supports FP32 cached weights only");
         const char* chunk_env = std::getenv("SPARK_PREFILL_CHUNK");
         if (chunk_env) {
             const std::string_view value(chunk_env);
@@ -302,7 +304,7 @@ struct GpuModel::Impl {
                 throw std::runtime_error("model exceeds CUDA address space");
             budget += (packed ? t.bytes : elements * sizeof(float)) + 256;
             if (cache_prefill && name.starts_with("blk.") && t.type != 0 && t.rank == 2 && t.shape[1] > 1)
-                budget += elements * sizeof(float) + 256;
+                budget += elements * (fp16_prefill ? sizeof(std::uint16_t) : sizeof(float)) + 256;
         }
         arena = std::make_unique<DeviceArena>(budget);
         std::ifstream file(path, std::ios::binary);
@@ -324,11 +326,13 @@ struct GpuModel::Impl {
                 Matrix matrix{gpu, columns, rows, static_cast<int>(packed.size() / rows),
                               static_cast<int>(t.type)};
                 if (cache_prefill && name.starts_with("blk.") && t.type != 0 && t.rank == 2 && rows > 1) {
-                    matrix.prefill_data = buffer(static_cast<std::size_t>(columns) * rows);
+                    const auto elements = static_cast<std::size_t>(columns) * rows;
+                    matrix.prefill_data = arena->allocate(elements * (fp16_prefill ? sizeof(std::uint16_t) : sizeof(float)));
                     // The pageable upload above can still be pending on the legacy stream.
                     // Complete it before the non-blocking inference stream reads the weights.
                     SPARK_CUDA(cuCtxSynchronize());
-                    launch(kernel.unpack_matrix, (columns + 255) / 256, rows, 256,
+                    launch(fp16_prefill ? kernel.unpack_matrix_half : kernel.unpack_matrix,
+                           (columns + 255) / 256, rows, 256,
                            gpu, matrix.prefill_data, columns, matrix.bytes, matrix.type);
                     SPARK_CUDA(cuStreamSynchronize(stream.value));
                     if (std::getenv("SPARK_VERIFY_CACHE")) {

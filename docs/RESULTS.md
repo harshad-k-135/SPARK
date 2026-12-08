@@ -266,3 +266,9 @@ produced a median TTFT of 264.40 ms versus 307.36 ms for the control.
 llama.cpp measured 140.26 ms in the candidate comparison. All 20 golden
 prompts and all measured output sequences matched.
 [Raw results and test details](../benchmarks/optimization_log.md)
+
+## Cached FP16 prefill and current decode graphs
+
+On the RTX 3050, the 512-token prompt and 128-token generation workload used five warm-ups and ten measured trials. With bucketed graphs, cached FP16 prefill measured 196.84 ms median TTFT, 2626.47 prefill tokens/s, and 113.93 decode tokens/s. The same-build cached FP32 control measured 269.91 ms, 1908.61 tokens/s, and 113.34 tokens/s respectively. The FP16 candidate used 1833 MiB median sampled peak board memory versus 2749 MiB for the control. The candidate's same-session llama.cpp comparison measured 141.09 ms TTFT and 126.10 decode tokens/s. All 20 golden prompts matched for 64 tokens, and all ten candidate benchmark sequences matched llama.cpp.
+
+The graph-off FP32 control reached 76.65 median decode tokens/s, versus 113.34 with bucketed graphs. Measurements are sequential. Detailed settings, profiling scope, and raw data appear in the [optimization log](../benchmarks/optimization_log.md).
