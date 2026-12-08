@@ -338,3 +338,34 @@ variation. The same-session llama.cpp medians were 136.64 ms TTFT,
 [Candidate](experiments/recurrent-chunk-candidate.json) |
 [Repeat](experiments/recurrent-chunk-repeat.json) |
 [Golden output](experiments/recurrent-chunk-golden.jsonl)
+
+## P09 - 512-token prefill chunks with chunked recurrence
+
+- Baseline commit 71a9976. The latest 512-token trace showed 102.72 ms in
+  the dominant FP32 GEMM kernel and 94.33 ms in prefill attention scores.
+- Hypothesis. Increasing the chunk from 256 to 512 tokens improves TTFT
+  through larger GEMMs and fewer launches.
+- Change. Commit 0c5a055 adds SPARK_PREFILL_CHUNK=512. Cached GPU weights,
+  parallel attention and chunked recurrent prefill stay enabled in both
+  configurations.
+- Correctness. CUDA operation tests and all 20 golden prompts passed.
+  All ten measured sequences matched llama.cpp. Maximum first-logit gap
+  error was 0.040231.
+- Result. Compared with the preceding independent 256-token repeat, median
+  TTFT changed from 307.47 to 312.31 ms (+1.57%), prefill from 1675.10 to
+  1652.10 tokens/s (-1.37%), and decode from 113.89 to 113.84 tokens/s.
+  P95 decode latency changed from 1121.16 to 1120.03 ms. Peak sampled board
+  VRAM was 2791 versus 2785.5 MiB and peak working set was 427.33 versus
+  427.14 MiB. Different board-memory baselines across runs limit precision.
+  llama.cpp measured 139.55 ms TTFT and 123.26 decode tokens/s in the
+  candidate comparison.
+- Decision REJECT for the primary workload. The 512 option remains available
+  for reproduction and other shape experiments. Default remains 128 and the
+  validated 256 setting is the faster tested configuration on this workload.
+  The raw report identifies parent commit 71a9976. The tested source was
+  committed as 0c5a055. SPARK_BATCH_ATTN, SPARK_PARALLEL_ATTN,
+  SPARK_CACHE_PREFILL and SPARK_RECURRENT_CHUNK were enabled in both runs.
+
+[256-token repeat](experiments/recurrent-chunk-repeat.json) |
+[512-token candidate](experiments/recurrent-chunk512-candidate.json) |
+[Golden output](experiments/recurrent-chunk512-golden.jsonl)

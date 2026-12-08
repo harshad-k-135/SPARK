@@ -251,3 +251,10 @@ control and 140.74 ms for llama.cpp in the candidate run. A repeat measured
 all measured comparison sequences matched. The control had signs of
 background GPU activity, so the size of the improvement needs a quiet
 rerun. [Detailed experiment and raw trials](../benchmarks/optimization_log.md)
+
+## 512-token chunk experiment
+
+For the 512-token prompt, increasing the chunk from 256 to 512 tokens
+produced a median TTFT of 312.31 ms against 307.47 ms in the preceding
+256-token repeat. The 512 setting remains opt-in for reproduction. All
+20 golden prompts passed. [Experiment](../benchmarks/optimization_log.md)
