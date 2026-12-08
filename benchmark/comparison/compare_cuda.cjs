@@ -259,7 +259,11 @@ async function main() {
         return hash.digest('hex');
     }
     const [modelHash, sparkHash, llamaHash] = await Promise.all([model, spark, llama].map(fileHash));
-    const report = { kind: 'head-to-head', runtime: 'SPARK vs llama.cpp', smoke,
+    const sparkEnvironment = Object.fromEntries(
+        ['SPARK_BATCH_ATTN', 'SPARK_PARALLEL_ATTN', 'SPARK_PREFILL_CHUNK',
+            'SPARK_CACHE_PREFILL', 'SPARK_RECURRENT_CHUNK']
+            .map(key => [key, process.env[key] || null]));
+    const report = { spark_environment: sparkEnvironment, kind: 'head-to-head', runtime: 'SPARK vs llama.cpp', smoke,
         recorded_at: new Date().toISOString(),
         model_sha256: modelHash, spark_binary_sha256: sparkHash, llama_binary_sha256: llamaHash, hardware: gpu.trim(), power_mode: powerMode,
         host: {os: release(), cpu: cpus()[0].model, logical_cpus: cpus().length, ram_bytes: totalmem()},

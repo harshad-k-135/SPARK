@@ -153,6 +153,10 @@ class Worker:
                     "SPARK_Q6_BLOCK_GEMV": str(int("--q6-block-gemv" in tuned)),
                     "SPARK_FP16_PREFILL": str(int("--fp16-prefill" in tuned)),
                 }
+                if mode not in {"optimized", "head-to-head"}:
+                    for name in ("SPARK_BATCH_ATTN", "SPARK_PARALLEL_ATTN", "SPARK_PREFILL_CHUNK",
+                                 "SPARK_CACHE_PREFILL", "SPARK_RECURRENT_CHUNK"):
+                        env.pop(name, None)
                 if mode == "head-to-head":
                     command = ("benchmark/comparison/compare_cuda.cjs", str(self.spark),
                                str(self.llama), str(self.model), str(output), *TUNED_WORKER_ARGS)
