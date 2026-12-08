@@ -35,6 +35,7 @@ SNAPSHOTS = {
     "mission-repeat": ROOT / "benchmarks" / "optimized-repeat-primary.json",
     "optimized-q4": ROOT / "benchmarks" / "optimized-q4.json",
     "repeat-q4": ROOT / "benchmarks" / "optimized-q4-repeat-primary.json",
+    "warp-scores": ROOT / "benchmarks" / "experiments" / "warp-scores-candidate.json",
     "recurrent-prefill": ROOT / "benchmarks" / "experiments" / "recurrent-chunk-candidate.json",
     "recurrent-prefill-repeat": ROOT / "benchmarks" / "experiments" / "recurrent-chunk-repeat.json",
 }
@@ -155,7 +156,7 @@ class Worker:
                 }
                 if mode not in {"optimized", "head-to-head"}:
                     for name in ("SPARK_BATCH_ATTN", "SPARK_PARALLEL_ATTN", "SPARK_PREFILL_CHUNK",
-                                 "SPARK_CACHE_PREFILL", "SPARK_RECURRENT_CHUNK"):
+                                 "SPARK_CACHE_PREFILL", "SPARK_RECURRENT_CHUNK", "SPARK_WARP_SCORES"):
                         env.pop(name, None)
                 if mode == "head-to-head":
                     command = ("benchmark/comparison/compare_cuda.cjs", str(self.spark),
@@ -302,6 +303,7 @@ async def experiment_history():
         "fp16-prefill": "FP16 prefill GEMM",
         "q4-block-gemv": "Q4_K block GEMV",
         "recurrent-prefill": "Chunked recurrent prefill",
+        "warp-scores": "Warp-reduced attention scores",
     }
     result = []
     with connection() as db:

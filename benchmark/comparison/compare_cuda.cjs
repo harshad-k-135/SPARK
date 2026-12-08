@@ -261,7 +261,7 @@ async function main() {
     const [modelHash, sparkHash, llamaHash] = await Promise.all([model, spark, llama].map(fileHash));
     const sparkEnvironment = Object.fromEntries(
         ['SPARK_BATCH_ATTN', 'SPARK_PARALLEL_ATTN', 'SPARK_PREFILL_CHUNK',
-            'SPARK_CACHE_PREFILL', 'SPARK_RECURRENT_CHUNK']
+            'SPARK_CACHE_PREFILL', 'SPARK_RECURRENT_CHUNK', 'SPARK_WARP_SCORES']
             .map(key => [key, process.env[key] || null]));
     const report = { spark_environment: sparkEnvironment, kind: 'head-to-head', runtime: 'SPARK vs llama.cpp', smoke,
         recorded_at: new Date().toISOString(),
