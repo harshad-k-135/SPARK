@@ -174,7 +174,7 @@ struct Layer {
 struct Kernels {
     CUfunction rms, residual, swiglu, convolve, delta, norm_rope, cache_kv, scores, read_attention;
     CUfunction packed_matvec, packed_embedding, unpack_matrix, q6_block_matvec, unpack_matrix_half, to_half, q4_block_matvec;
-    CUfunction prefill_scores, prefill_read;
+    CUfunction prefill_scores, prefill_read, prefill_convolve, prefill_delta;
     explicit Kernels(const Module& module)
         : rms(module.get("rms")), residual(module.get("residual")), swiglu(module.get("swiglu")),
           convolve(module.get("convolve")), delta(module.get("delta")),
@@ -184,7 +184,8 @@ struct Kernels {
           unpack_matrix(module.get("unpack_matrix")), q6_block_matvec(module.get("q6_block_matvec")),
           unpack_matrix_half(module.get("unpack_matrix_half")), to_half(module.get("to_half")),
           q4_block_matvec(module.get("q4_block_matvec")),
-          prefill_scores(module.get("prefill_scores")), prefill_read(module.get("prefill_read")) {}
+          prefill_scores(module.get("prefill_scores")), prefill_read(module.get("prefill_read")),
+          prefill_convolve(module.get("prefill_convolve")), prefill_delta(module.get("prefill_delta")) {}
 };
 
 constexpr int hidden = 1024, width = 3584, vocab = 248320;
@@ -236,7 +237,7 @@ struct GpuModel::Impl {
     DecodeGraph graph_mode;
     PrefillBuffers prefill_buffers{};
     bool q6_block_gemv, q4_block_gemv;
-    bool batch_attention = false, parallel_attention = false;
+    bool batch_attention = false, parallel_attention = false, recurrent_chunk = false;
     int prefill_chunk_size = default_prefill_chunk_size;
     CUdeviceptr prefill_score_buffer = 0;
     std::unique_ptr<Blas> prefill_blas;
@@ -248,6 +249,10 @@ struct GpuModel::Impl {
          DecodeGraph mode, bool packed, bool batch_prefill, bool use_q6_block_gemv, bool fp16_prefill, bool use_q4_block_gemv)
         : profile(trace), capacity(static_cast<int>(context)), graph_mode(mode),
           q6_block_gemv(use_q6_block_gemv), q4_block_gemv(use_q4_block_gemv) {
+        const char* recurrent_env = std::getenv("SPARK_RECURRENT_CHUNK");
+        recurrent_chunk = recurrent_env && std::string_view(recurrent_env) == "1";
+        if (recurrent_chunk && !batch_prefill)
+            throw std::invalid_argument("SPARK_RECURRENT_CHUNK=1 requires batched prefill");
         const char* cache_env = std::getenv("SPARK_CACHE_PREFILL");
         const bool cache_prefill = cache_env && std::string_view(cache_env) == "1";
         if (cache_prefill && (!packed || !batch_prefill || fp16_prefill))
@@ -523,9 +528,15 @@ struct GpuModel::Impl {
                 project_chunk(l.alpha, b.n, b.alpha, count);
                 project_chunk(l.beta, b.n, b.beta, count);
                 // These updates are causal. The stream orders them before the output projection.
-                for (int i = 0; i < count; ++i)
-                    recurrent(l, row(b.q, i, l.q.rows), row(b.z, i, 2048), row(b.alpha, i, 16),
-                              row(b.beta, i, 16), row(b.y, i, 2048));
+                if (recurrent_chunk) {
+                    launch(kernel.prefill_convolve, 24, 1, 256, b.q, l.history, l.convolve.data, count);
+                    launch(kernel.prefill_delta, 16, 1, 128, b.q, b.z, b.alpha, b.beta, l.a.data,
+                           l.bias.data, l.rnorm.data, l.state, b.y, eps, count);
+                } else {
+                    for (int i = 0; i < count; ++i)
+                        recurrent(l, row(b.q, i, l.q.rows), row(b.z, i, 2048), row(b.alpha, i, 16),
+                                  row(b.beta, i, 16), row(b.y, i, 2048));
+                }
             } else {
                 project_chunk(l.k, b.n, b.k, count);
                 project_chunk(l.v, b.n, b.v, count);
@@ -811,6 +822,24 @@ void test_qwen_cuda_ops() {
         run(kernel.convolve, 24, 1, 256, x_gpu, history_gpu, put(filters));
         expect("causal convolution", x_gpu, expected);
         expect("convolution history", history_gpu, next);
+
+        std::vector<float> chunk = x;
+        chunk.insert(chunk.end(), x.begin(), x.end());
+        auto chunk_expected = chunk;
+        auto chunk_history = history;
+        for (int token = 0; token < 2; ++token) {
+            for (std::size_t i = 0; i < x.size(); ++i) {
+                const auto h = std::span(chunk_history).subspan(3 * i, 3);
+                const auto f = std::span(filters).subspan(4 * i, 4);
+                const float value = dot(h, f.first(3)) + x[i] * f[3];
+                chunk_expected[token * x.size() + i] = value * sigmoid(value);
+                h[0] = h[1]; h[1] = h[2]; h[2] = x[i];
+            }
+        }
+        const auto chunk_gpu = put(chunk), chunk_history_gpu = put(history);
+        run(kernel.prefill_convolve, 24, 1, 256, chunk_gpu, chunk_history_gpu, put(filters), 2);
+        expect("chunked causal convolution", chunk_gpu, chunk_expected);
+        expect("chunked convolution history", chunk_history_gpu, chunk_history);
     }
     {
         constexpr int position = 7;
@@ -905,6 +934,7 @@ void test_qwen_cuda_ops() {
         const auto state_gpu = put(state), out_gpu = put(out);
         const auto qkv_gpu = put(qkv), z_gpu = put(z), alpha_gpu = put(alpha), beta_gpu = put(beta);
         const auto a_gpu = put(a), bias_gpu = put(bias), w_gpu = put(w);
+        std::vector<float> expected_chunk;
         for (int t = 0; t < 2; ++t) {
             run(kernel.delta, 16, 1, 128, qkv_gpu, z_gpu, alpha_gpu, beta_gpu, a_gpu, bias_gpu,
                 w_gpu, state_gpu, out_gpu, eps);
@@ -926,7 +956,19 @@ void test_qwen_cuda_ops() {
             }
             expect("Gated DeltaNet readout", out_gpu, out);
             expect("Gated DeltaNet state", state_gpu, state);
+            expected_chunk.insert(expected_chunk.end(), out.begin(), out.end());
         }
+        std::vector<float> qkv_chunk(qkv), z_chunk(z), alpha_chunk(alpha), beta_chunk(beta);
+        qkv_chunk.insert(qkv_chunk.end(), qkv.begin(), qkv.end());
+        z_chunk.insert(z_chunk.end(), z.begin(), z.end());
+        alpha_chunk.insert(alpha_chunk.end(), alpha.begin(), alpha.end());
+        beta_chunk.insert(beta_chunk.end(), beta.begin(), beta.end());
+        const auto chunk_state = put(std::vector<float>(state.size()));
+        const auto chunk_out = arena.allocate(expected_chunk.size() * sizeof(float));
+        run(kernel.prefill_delta, 16, 1, 128, put(qkv_chunk), put(z_chunk), put(alpha_chunk),
+            put(beta_chunk), a_gpu, bias_gpu, w_gpu, chunk_state, chunk_out, eps, 2);
+        expect("chunked Gated DeltaNet readout", chunk_out, expected_chunk);
+        expect("chunked Gated DeltaNet state", chunk_state, state);
     }
 }
 

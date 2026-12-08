@@ -91,6 +91,67 @@ extern "C" __global__ void delta(const float* qkv, const float* z, const float* 
                        * weights[i] * silu(z[h * 128 + i]);
 }
 
+// Each channel owns its three-value history. 256 lanes cover a contiguous
+// channel stripe and process positions in causal order inside the block.
+extern "C" __global__ void prefill_convolve(float* qkv, float* history, const float* weights, int count) {
+    int i = blockIdx.x * 256 + threadIdx.x;
+    float* h = history + 3 * i;
+    const float* w = weights + 4 * i;
+    float h0 = h[0], h1 = h[1], h2 = h[2];
+    for (int token = 0; token < count; ++token) {
+        float x = qkv[token * 6144 + i];
+        qkv[token * 6144 + i] = silu(h0 * w[0] + h1 * w[1] + h2 * w[2] + x * w[3]);
+        h0 = h1; h1 = h2; h2 = x;
+    }
+    h[0] = h0; h[1] = h1; h[2] = h2;
+}
+
+// One 128-thread block owns a recurrent head and processes positions in
+// causal order. State layout is [head][key channel][value channel].
+extern "C" __global__ void prefill_delta(const float* all_qkv, const float* all_z,
+    const float* all_alpha, const float* all_beta, const float* a, const float* bias,
+    const float* weights, float* states, float* all_out, float eps, int count) {
+    __shared__ float scratch[128];
+    __shared__ float normalized_k[128];
+    __shared__ float normalized_q[128];
+    int h = blockIdx.x, i = threadIdx.x;
+    for (int token = 0; token < count; ++token) {
+    const float* qkv = all_qkv + token * 6144;
+    const float* z = all_z + token * 2048;
+    const float* alpha = all_alpha + token * 16;
+    const float* beta = all_beta + token * 16;
+    float* out = all_out + token * 2048;
+    const float* q = qkv + h * 128;
+    const float* k = q + 2048;
+    const float* v = k + 2048;
+    float* state = states + h * 128 * 128;
+    const float q_norm = sum_block(q[i] * q[i], scratch);
+    const float k_norm = sum_block(k[i] * k[i], scratch);
+    normalized_q[i] = q[i] * rsqrtf(q_norm + eps) * rsqrtf(128.f);
+    normalized_k[i] = k[i] * rsqrtf(k_norm + eps);
+    __syncthreads();
+    const float x = alpha[h] + bias[h];
+    const float decay = expf(a[h] * (fmaxf(0.f, x) + log1pf(expf(-fabsf(x)))));
+    float previous = 0;
+    for (int j = 0; j < 128; ++j) {
+        float decayed = state[j * 128 + i] * decay;
+        state[j * 128 + i] = decayed;
+        previous += normalized_k[j] * decayed;
+    }
+    float change = (v[i] - previous) * sigmoid(beta[h]);
+    float result = 0;
+    for (int j = 0; j < 128; ++j) {
+        float next = state[j * 128 + i] + normalized_k[j] * change;
+        state[j * 128 + i] = next;
+        result += normalized_q[j] * next;
+    }
+    const float rms_value = sum_block(result * result, scratch);
+    out[h * 128 + i] = result * rsqrtf(rms_value / 128.f + eps)
+                       * weights[i] * silu(z[h * 128 + i]);
+    __syncthreads();
+    }
+}
+
 extern "C" __global__ void norm_rope(float* values, const float* w, int stride,
                                        int position, float base, float eps, const int* cursor) {
     if (cursor) position = *cursor;
