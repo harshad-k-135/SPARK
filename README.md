@@ -1,4 +1,4 @@
-﻿# SPARK Specialized Public Accelerated Runtime for Kernels
+﻿# SPARK: Specialized Public Accelerated Runtime for Kernels
 
 SPARK (Specialized Public Accelerated Runtime for Kernels) targets batch-one
 Qwen3.5-0.8B text generation on an NVIDIA GeForce RTX 3050 Laptop GPU. The model
