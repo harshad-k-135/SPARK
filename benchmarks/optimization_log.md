@@ -369,3 +369,34 @@ variation. The same-session llama.cpp medians were 136.64 ms TTFT,
 [256-token repeat](experiments/recurrent-chunk-repeat.json) |
 [512-token candidate](experiments/recurrent-chunk512-candidate.json) |
 [Golden output](experiments/recurrent-chunk512-golden.jsonl)
+
+## P10 - Warp-reduced prefill attention scores
+
+- Baseline commit 12969a3. A 512-token Nsight Systems trace on the cached
+  256-token prefill configuration measured 94.33 ms in prefill_scores.
+- Hypothesis. Replacing the shared-memory tree reduction for each attention
+  score with warp shuffles and one cross-warp reduction lowers median TTFT.
+- Change. Commit f7e9e49 adds SPARK_WARP_SCORES=1. Eight warps each reduce
+  32 products and a warp combines their partial sums. The original score
+  kernel stays available and is the default.
+- Correctness. The CUDA causal attention unit test passed against CPU
+  reference. All 20 golden prompts matched 64 generated IDs and the maximum
+  relative first-step logit-gap error was 0.040226. All ten measured
+  sequences in both comparisons matched llama.cpp.
+- Results. Five warm-ups and ten trials, 512 prompt and 128 output tokens.
+  Median TTFT decreased from 307.36 to 264.40 ms (13.98%). Median prefill
+  rose from 1676.26 to 1949.01 tokens/s (16.27%). Median decode changed
+  from 113.84 to 113.71 tokens/s. P95 decode latency changed from 1131.49
+  to 1121.44 ms. Median sampled board VRAM was 2787 versus 2786 MiB, and
+  peak working set 427.24 versus 427.42 MiB. In the candidate run,
+  llama.cpp measured 140.26 ms TTFT and 123.26 decode tokens/s.
+- Decision KEEP as opt-in. Both comparisons used the same binary built
+  from source committed as f7e9e49. The raw report identifies the parent
+  commit 12969a3. SPARK_BATCH_ATTN, SPARK_PARALLEL_ATTN,
+  SPARK_PREFILL_CHUNK=256, SPARK_CACHE_PREFILL and SPARK_RECURRENT_CHUNK
+  were enabled in both runs. SPARK_WARP_SCORES alone differed. The
+  changed FP32 reduction order is reflected in the golden output.
+
+[Control](experiments/warp-scores-control.json) |
+[Candidate](experiments/warp-scores-candidate.json) |
+[Golden output](experiments/warp-scores-golden.jsonl)

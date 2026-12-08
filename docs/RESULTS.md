@@ -258,3 +258,11 @@ For the 512-token prompt, increasing the chunk from 256 to 512 tokens
 produced a median TTFT of 312.31 ms against 307.47 ms in the preceding
 256-token repeat. The 512 setting remains opt-in for reproduction. All
 20 golden prompts passed. [Experiment](../benchmarks/optimization_log.md)
+
+## Warp-reduced attention score experiment
+
+At 512 prompt tokens and 128 output tokens, opt-in warp-reduced scores
+produced a median TTFT of 264.40 ms versus 307.36 ms for the control.
+llama.cpp measured 140.26 ms in the candidate comparison. All 20 golden
+prompts and all measured output sequences matched.
+[Raw results and test details](../benchmarks/optimization_log.md)
