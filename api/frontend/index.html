@@ -3,21 +3,42 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SPARK inference dashboard</title>
+  <title>SPARK | Local inference</title>
   <link rel="stylesheet" href="/assets/style.css">
   <link rel="stylesheet" href="/assets/comparison.css">
+  <link rel="stylesheet" href="/assets/workspace.css">
+  <script src="/assets/workspace.js" defer></script>
   <script src="/assets/dashboard.js" defer></script>
   <script src="/assets/comparison.js" defer></script>
 </head>
 <body>
   <header class="top">
-    <div class="brand"><i aria-hidden="true"></i> SPARK <span>GPU benchmark dashboard</span></div>
+    <div class="brand"><i aria-hidden="true"></i> SPARK <span>Local inference workspace</span></div>
     <div id="device" class="badge">Connecting</div>
   </header>
   <main>
-    <nav class="workspace-nav" aria-label="Dashboard sections">
-      <a href="#match-title">Comparison</a><a href="#live">Live inference</a><a href="#experiments">Tuning history</a><a href="#pipeline">Pipeline</a>
+    <nav class="workspace-nav" aria-label="Workspace">
+      <a href="#playground" data-workspace="playground">Playground</a>
+      <a href="#benchmarks" data-workspace="benchmarks">Benchmarks</a>
+      <a href="#architecture" data-workspace="architecture">How it works</a>
     </nav>
+    <div id="playground" class="workspace-view">
+      <div class="workspace-welcome">
+        <div><p class="workspace-kicker">LOCAL INFERENCE</p><h1>Think it. <span>Run it locally.</span></h1>
+        <p>Explore your model on your GPU, one prompt at a time.</p></div>
+        <div class="workspace-emblem" aria-hidden="true"><i></i><i></i><i></i></div>
+      </div>
+      <div id="playground-content"></div>
+    </div>
+    <div id="benchmarks" class="workspace-view" hidden>
+      <div class="view-intro"><p class="workspace-kicker">PERFORMANCE</p><h1>Benchmarks</h1><p>Explore measured runs and compare runtimes.</p></div>
+      <div id="benchmark-content"></div>
+    </div>
+    <div id="architecture" class="workspace-view" hidden>
+      <div class="view-intro"><p class="workspace-kicker">UNDER THE HOOD</p><h1>How SPARK works</h1><p>From your prompt to a response on your GPU.</p></div>
+      <div id="architecture-content"></div>
+    </div>
+    <div id="legacy-content" hidden>
     <section class="match" aria-labelledby="match-title">
       <div class="match-top">
         <div>
@@ -127,6 +148,7 @@
         <li><span>Host</span><strong>Sample + stream</strong><p>Read logits, select a token, and deliver UTF-8 output.</p></li>
       </ol>
     </section>
+    </div>
   </main>
 </body>
 </html>
