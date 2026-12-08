@@ -172,11 +172,11 @@ struct Layer {
 };
 
 struct Kernels {
-    CUfunction rms, residual, swiglu, convolve, delta, norm_rope, cache_kv, scores, read_attention;
+    CUfunction rms, residual, residual_rms, swiglu, convolve, delta, norm_rope, cache_kv, scores, read_attention;
     CUfunction packed_matvec, packed_embedding, unpack_matrix, q6_block_matvec, unpack_matrix_half, to_half, q4_block_matvec;
     CUfunction prefill_scores, prefill_read, prefill_convolve, prefill_delta, prefill_scores_warp, prefill_attention_tiled;
     explicit Kernels(const Module& module)
-        : rms(module.get("rms")), residual(module.get("residual")), swiglu(module.get("swiglu")),
+        : rms(module.get("rms")), residual(module.get("residual")), residual_rms(module.get("residual_rms")), swiglu(module.get("swiglu")),
           convolve(module.get("convolve")), delta(module.get("delta")),
           norm_rope(module.get("norm_rope")), cache_kv(module.get("cache_kv")),
           scores(module.get("scores")), read_attention(module.get("read_attention")),
@@ -239,6 +239,7 @@ struct GpuModel::Impl {
     PrefillBuffers prefill_buffers{};
     bool q6_block_gemv, q4_block_gemv;
     bool batch_attention = false, parallel_attention = false, recurrent_chunk = false, warp_scores = false, tiled_attention = false;
+    bool fuse_residual_rms = false;
     int prefill_chunk_size = default_prefill_chunk_size;
     unsigned gemv_warps = 4;
     CUdeviceptr prefill_score_buffer = 0;
@@ -252,6 +253,12 @@ struct GpuModel::Impl {
         : profile(trace), capacity(static_cast<int>(context)), graph_mode(mode),
           q6_block_gemv(use_q6_block_gemv), q4_block_gemv(use_q4_block_gemv) {
         const char* recurrent_env = std::getenv("SPARK_RECURRENT_CHUNK");
+        const char* fuse_env = std::getenv("SPARK_FUSE_RESIDUAL_RMS");
+        fuse_residual_rms = fuse_env && std::string_view(fuse_env) == "1";
+#ifndef SPARK_EXPERIMENTAL_RESIDUAL_RMS
+        if (fuse_residual_rms)
+            throw std::invalid_argument("fused residual RMS requires SPARK_EXPERIMENTAL_RESIDUAL_RMS at build time");
+#endif
         if (const char* warps = std::getenv("SPARK_GEMV_WARPS")) {
             const std::string_view value(warps);
             if (value == "4") gemv_warps = 4;
@@ -642,9 +649,14 @@ struct GpuModel::Impl {
                 attention(l, q, k, v, y, position, extent, position_slot);
             }
             mv(l.out, y, p);
-            launch(kernel.residual, 4, 1, 256, x, p, hidden);
-            if (trace) profile.mark(2 * index + 1, stream.value);
-            launch(kernel.rms, 1, 1, 256, x, l.post.data, n, hidden, eps);
+            if (fuse_residual_rms) {
+                launch(kernel.residual_rms, 1, 1, 256, x, p, l.post.data, n, hidden, eps);
+                if (trace) profile.mark(2 * index + 1, stream.value);
+            } else {
+                launch(kernel.residual, 4, 1, 256, x, p, hidden);
+                if (trace) profile.mark(2 * index + 1, stream.value);
+                launch(kernel.rms, 1, 1, 256, x, l.post.data, n, hidden, eps);
+            }
             mv(l.gate, n, gate);
             mv(l.up, n, up);
             launch(kernel.swiglu, 14, 1, 256, gate, up, width);
@@ -763,6 +775,16 @@ void test_qwen_cuda_ops() {
         for (std::size_t i = 0; i < x.size(); ++i) expected[i] += x[i];
         run(kernel.residual, 4, 1, 256, output, put(x), 1024);
         expect("residual", output, expected);
+        auto residual_input = x;
+        for (std::size_t i = 0; i < x.size(); ++i) residual_input[i] += w[i];
+        auto normalized = residual_input;
+        const float residual_scale = 1.0F / std::sqrt(dot(residual_input, residual_input) / 1024 + eps);
+        for (std::size_t i = 0; i < x.size(); ++i) normalized[i] *= residual_scale * w[i];
+        const auto fused_input = put(x);
+        const auto fused_output = arena.allocate(x.size() * sizeof(float));
+        run(kernel.residual_rms, 1, 1, 256, fused_input, put(w), put(w), fused_output, 1024, eps);
+        expect("fused residual", fused_input, residual_input);
+        expect("fused residual rms", fused_output, normalized);
         for (std::size_t i = 0; i < x.size(); ++i) expected[i] *= sigmoid(expected[i]) * w[i];
         run(kernel.swiglu, 4, 1, 256, output, put(w), 1024);
         expect("swiglu", output, expected);
@@ -965,6 +987,28 @@ void test_qwen_cuda_ops() {
         expect("warp-reduced causal prefill attention", parallel_output, expected_parallel);
         run(kernel.prefill_attention_tiled, 8, 2, 256, parallel_q, key_cache, value_cache, parallel_output, 0);
         expect("tiled causal prefill attention", parallel_output, expected_parallel);
+        const auto longer_keys = data(11 * 512), longer_values = data(11 * 512);
+        std::vector<float> longer_expected(2 * attention.size());
+        for (int token = 0; token < 2; ++token) {
+            const int count = 10 + token;
+            for (int h = 0; h < 8; ++h) {
+                std::vector<float> weights(count);
+                const auto query = std::span(q).subspan(h * 512, 256);
+                for (int t = 0; t < count; ++t)
+                    weights[t] = dot(query, std::span(longer_keys).subspan(t * 512 + (h / 4) * 256, 256)) / 16;
+                const auto maximum = *std::ranges::max_element(weights);
+                float mass = 0;
+                for (auto& weight : weights) { weight = std::exp(weight - maximum); mass += weight; }
+                for (int i = 0; i < 256; ++i) {
+                    float total = 0;
+                    for (int t = 0; t < count; ++t)
+                        total += weights[t] * longer_values[t * 512 + (h / 4) * 256 + i];
+                    longer_expected[token * 2048 + h * 256 + i] = total / mass * sigmoid(q[h * 512 + 256 + i]);
+                }
+            }
+        }
+        run(kernel.prefill_attention_tiled, 8, 2, 256, parallel_q, put(longer_keys), put(longer_values), parallel_output, 9);
+        expect("tiled prefill attention across tiles", parallel_output, longer_expected);
     }
     {
         const auto qkv = data(6144), z = data(2048), alpha = data(16), beta = data(16);

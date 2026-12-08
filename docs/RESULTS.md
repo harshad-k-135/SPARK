@@ -274,3 +274,5 @@ On the RTX 3050, the 512-token prompt and 128-token generation workload used fiv
 The graph-off FP32 control reached 76.65 median decode tokens/s, versus 113.34 with bucketed graphs. Measurements are sequential. Detailed settings, profiling scope, and raw data appear in the [optimization log](../benchmarks/optimization_log.md).
 
 The opt-in tiled causal attention path subsequently measured 171.43 ms median TTFT and 3019.99 prefill tokens/s for the same 512-token workload. Its same-binary control measured 195.99 ms and 2639.37 tokens/s. Both passed the golden generation gate. See [P12](../benchmarks/optimization_log.md) for trial data and context.
+
+The eight-warp Q4_K/Q6_K launch and fused decode residual/RMS experiments passed their correctness checks but did not improve median decode throughput in their respective comparisons. Both remain disabled behind build flags. See [D05 and D06](../benchmarks/optimization_log.md) for measurements.

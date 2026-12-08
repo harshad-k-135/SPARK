@@ -441,3 +441,13 @@ variation. The same-session llama.cpp medians were 136.64 ms TTFT,
 - Decision **REJECT** for speed. Preserve the experiment behind its build flag. Four warps remain the default.
 
 [Four warps](experiments/gemv-warps4.json) | [Eight warps](experiments/gemv-warps8.json) | [Golden](experiments/gemv-warps-golden.jsonl)
+
+## D06 - Fuse residual addition with RMS normalization
+
+- Baseline `e4ea8c6`. The decoder launches separate residual and RMS kernels after each layer's output projection. Hypothesis. Fusing them reduces per-token launch and memory overhead even with graph replay.
+- Change. `cuda/kernels/qwen_ops.cuh` adds a 256-thread fused residual/RMS kernel and `cuda/qwen_gpu.cpp` adds an optional decode dispatch. After the experiment it requires build flag `SPARK_EXPERIMENTAL_RESIDUAL_RMS` and `SPARK_FUSE_RESIDUAL_RMS=1`. The benchmark executable predates the build-time gate.
+- Correctness. CUDA operation tests compared residual and normalization with CPU values. All 20 golden prompts matched 64 generated IDs and all ten measured sequences matched llama.cpp.
+- Results. Five warmups and ten trials, 512 input and 128 output tokens, tiled attention and bucketed graphs. Off versus on median decode 114.46 to 114.19 tokens/s (-0.24%), P95 decode 1125.40 to 1123.74 ms, TTFT 170.96 to 171.36 ms, median sampled peak board VRAM 1727 MiB in both. Runs were sequential.
+- Decision **REJECT** for speed. Retain behind a build flag for reproducibility. Fusion changes the boundary of the profiled attention and MLP stages when profiling is enabled.
+
+[Control](experiments/fused-residual-rms-off.json) | [Candidate](experiments/fused-residual-rms-on.json) | [Golden](experiments/fused-residual-rms-golden.jsonl)

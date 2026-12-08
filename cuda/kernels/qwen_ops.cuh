@@ -39,6 +39,22 @@ extern "C" __global__ void residual(float* x, const float* y, int width) {
     if (i < width) x[i] += y[i];
 }
 
+// One 256-lane block updates the residual row and computes its RMS norm.
+// The block covers the 1024-feature decode row with four elements per lane.
+extern "C" __global__ void residual_rms(float* x, const float* y, const float* w,
+                                         float* out, int width, float eps) {
+    __shared__ float scratch[256];
+    const int lane = threadIdx.x;
+    float total = 0.f;
+    for (int i = lane; i < width; i += blockDim.x) {
+        const float value = x[i] + y[i];
+        x[i] = value;
+        total += value * value;
+    }
+    const float scale = rsqrtf(sum_block(total, scratch) / width + eps);
+    for (int i = lane; i < width; i += blockDim.x) out[i] = x[i] * scale * w[i];
+}
+
 extern "C" __global__ void swiglu(float* gate, const float* up, int width) {
     gate += blockIdx.y * width;
     up += blockIdx.y * width;
