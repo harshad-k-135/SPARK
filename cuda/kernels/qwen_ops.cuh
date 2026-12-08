@@ -371,7 +371,7 @@ extern "C" __global__ void packed_matvec(const unsigned char* data, const float*
 extern "C" __global__ void q6_block_matvec(const unsigned char* data, const float* x,
                                             float* y, int cols, int rows, int bytes) {
     const int lane = threadIdx.x % 32;
-    const int r = blockIdx.x * 4 + threadIdx.x / 32;
+    const int r = blockIdx.x * (blockDim.x / 32) + threadIdx.x / 32;
     if (r >= rows) return;
     const auto* row = data + static_cast<unsigned long long>(r) * bytes;
     float sum = 0;
@@ -396,12 +396,12 @@ extern "C" __global__ void q6_block_matvec(const unsigned char* data, const floa
     if (lane == 0) y[r] = sum;
 }
 
-// Four warps compute four Q4_K output rows. A lane reads one packed byte
+// Four or eight warps compute one Q4_K output row each. A lane reads one packed byte
 // for two successive products, reusing the block multiplier and minimum.
 extern "C" __global__ void q4_block_matvec(const unsigned char* data, const float* x,
                                             float* y, int cols, int rows, int bytes) {
     const int lane = threadIdx.x % 32;
-    const int r = blockIdx.x * 4 + threadIdx.x / 32;
+    const int r = blockIdx.x * (blockDim.x / 32) + threadIdx.x / 32;
     if (r >= rows) return;
     const auto* row = data + static_cast<unsigned long long>(r) * bytes;
     float sum = 0;

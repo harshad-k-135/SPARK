@@ -431,3 +431,13 @@ variation. The same-session llama.cpp medians were 136.64 ms TTFT,
 - Decision **KEEP as opt-in** for the measured prefill win. The parallel score-buffer implementation remains available.
 
 [Control](experiments/tiled-attention-control.json) | [Candidate](experiments/tiled-attention-candidate.json) | [Golden](experiments/tiled-attention-golden.jsonl)
+
+## D05 - Eight-warp packed GEMV blocks
+
+- Baseline `1ba4641`. Prior kernel capture showed Q4_K and Q6_K projections in decode. Hypothesis. Eight rows per block improve occupancy or scheduling enough to increase decode throughput compared with four rows.
+- Change. `cuda/kernels/qwen_ops.cuh` derives rows per block from block size. `cuda/qwen_gpu.cpp` selects four or eight warps. Eight requires a build with `SPARK_EXPERIMENTAL_GEMV_WARPS` and `SPARK_GEMV_WARPS=8` after the experiment. The original benchmark binary did not require the build flag. The same arithmetic per row is retained.
+- Correctness. Both Q4_K and Q6_K CUDA projection tests passed at eight warps. All 20 golden prompts matched 64 generated IDs. All ten measured output sequences matched llama.cpp.
+- Results. Five warmups and ten trials, 512 input and 128 generated tokens, same binary and tiled attention. Four versus eight warps median decode 113.52 to 113.04 tokens/s (-0.42%), P95 decode latency 1125.69 to 1129.37 ms, TTFT 170.65 to 170.41 ms, median sampled peak board VRAM 1796 MiB in both. Sequential runs.
+- Decision **REJECT** for speed. Preserve the experiment behind its build flag. Four warps remain the default.
+
+[Four warps](experiments/gemv-warps4.json) | [Eight warps](experiments/gemv-warps8.json) | [Golden](experiments/gemv-warps-golden.jsonl)

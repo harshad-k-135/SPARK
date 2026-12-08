@@ -240,6 +240,7 @@ struct GpuModel::Impl {
     bool q6_block_gemv, q4_block_gemv;
     bool batch_attention = false, parallel_attention = false, recurrent_chunk = false, warp_scores = false, tiled_attention = false;
     int prefill_chunk_size = default_prefill_chunk_size;
+    unsigned gemv_warps = 4;
     CUdeviceptr prefill_score_buffer = 0;
     std::unique_ptr<Blas> prefill_blas;
     CUdeviceptr half_input = 0;
@@ -251,6 +252,18 @@ struct GpuModel::Impl {
         : profile(trace), capacity(static_cast<int>(context)), graph_mode(mode),
           q6_block_gemv(use_q6_block_gemv), q4_block_gemv(use_q4_block_gemv) {
         const char* recurrent_env = std::getenv("SPARK_RECURRENT_CHUNK");
+        if (const char* warps = std::getenv("SPARK_GEMV_WARPS")) {
+            const std::string_view value(warps);
+            if (value == "4") gemv_warps = 4;
+            else if (value == "8") {
+#ifdef SPARK_EXPERIMENTAL_GEMV_WARPS
+                gemv_warps = 8;
+#else
+                throw std::invalid_argument("eight-warp GEMV requires SPARK_EXPERIMENTAL_GEMV_WARPS at build time");
+#endif
+            }
+            else throw std::invalid_argument("SPARK_GEMV_WARPS must be 4 or 8");
+        }
         recurrent_chunk = recurrent_env && std::string_view(recurrent_env) == "1";
         if (recurrent_chunk && !batch_prefill)
             throw std::invalid_argument("SPARK_RECURRENT_CHUNK=1 requires batched prefill");
@@ -448,7 +461,8 @@ struct GpuModel::Impl {
             const auto specialized = m.type == 14 && q6_block_gemv ? kernel.q6_block_matvec
                                    : m.type == 12 && q4_block_gemv ? kernel.q4_block_matvec : nullptr;
             if (specialized)
-                launch(specialized, blocks, 1, 128, m.data, in, out, m.cols, m.rows, m.bytes);
+                launch(specialized, (m.rows + gemv_warps - 1) / gemv_warps, 1, gemv_warps * 32,
+                       m.data, in, out, m.cols, m.rows, m.bytes);
             else
                 launch(kernel.packed_matvec, blocks, 1, 128, m.data, in, out,
                        m.cols, m.rows, m.bytes, m.type);
@@ -820,6 +834,9 @@ void test_qwen_cuda_ops() {
                 run(specialized, 2, 1, 128, weights_gpu, x_gpu, output, columns, rows,
                     static_cast<int>(row_bytes));
                 expect("specialized packed projection", output, expected, 1e-2F);
+                run(specialized, 1, 1, 256, weights_gpu, x_gpu, output, columns, rows,
+                    static_cast<int>(row_bytes));
+                expect("eight-warp packed projection", output, expected, 1e-2F);
             }
             const auto embedding = arena.allocate(columns * sizeof(float));
             run(kernel.packed_embedding, 4, 1, 256, weights_gpu, embedding, type);
