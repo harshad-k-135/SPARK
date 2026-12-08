@@ -298,3 +298,43 @@ variation. The same-session llama.cpp medians were 136.64 ms TTFT,
 [Control](experiments/cache-fixed-control.json) |
 [Candidate](experiments/cache-fixed-candidate.json) |
 [Golden output](experiments/cached-prefill-fixed-golden.jsonl)
+
+## P08 - Chunked recurrent prefill
+
+- Baseline 7ee7197. A fresh Nsight Systems trace of the cached 256-token
+  path recorded 87.61 ms in 9,234 DeltaNet launches and 15.67 ms in 9,234
+  convolution launches, including a decode step. The same trace recorded
+  102.72 ms in the largest cuBLAS SGEMM and 94.33 ms in prefill_scores.
+- Hypothesis. Process the positions of one chunk inside one convolution
+  launch and one recurrent launch per layer, preserving causal update
+  order, to reduce first-token latency and launch overhead.
+- Change. Commit a54f0fe adds opt-in SPARK_RECURRENT_CHUNK=1. The CUDA
+  convolution processes each channel's history in position order and the
+  DeltaNet kernel processes each head's recurrent state in position order.
+  The original per-token path remains the default.
+- Correctness. Fixed-input CUDA unit tests compare chunked convolution,
+  history, DeltaNet outputs, and state to CPU references. All 20 golden
+  prompts matched 64 tokens each with maximum relative logit-gap error
+  0.040228. All ten measured output sequences matched llama.cpp in
+  both the candidate run and repeat.
+- Results. On 512 prompt tokens and 128 generated tokens with 5 warm-ups
+  and 10 trials, median TTFT decreased from 540.77 to 308.12 ms (43.0%).
+  Median prefill increased from 950.67 to 1672.04 tokens/s (75.9%).
+  Median decode was 113.68 versus 113.33 tokens/s. P95 decode latency was
+  1136.95 versus 1130.07 ms. Sampled peak GPU board memory was 2802 versus
+  2796 MiB, with process working set 427.10 versus 427.15 MiB. A separate
+  repeat measured 307.47 ms TTFT and 113.89 decode tokens/s. In that repeat,
+  llama.cpp measured 139.83 ms and 122.53 decode tokens/s.
+- Decision KEEP as an opt-in. The control displayed additional background
+  board memory and a wider latency spread, so the magnitude against control
+  should be rechecked in a quiet environment. Candidate and repeat are
+  consistent. Both runs used the same executable built from source later
+  committed as a54f0fe. Raw spark_commit fields refer to parent 3b453fd.
+  Both enable SPARK_BATCH_ATTN, SPARK_PARALLEL_ATTN, SPARK_PREFILL_CHUNK=256
+  and SPARK_CACHE_PREFILL. Only SPARK_RECURRENT_CHUNK differed. Prompt
+  batching remains an experimental option, with 128/256 chunk support.
+
+[Control](experiments/recurrent-chunk-control.json) |
+[Candidate](experiments/recurrent-chunk-candidate.json) |
+[Repeat](experiments/recurrent-chunk-repeat.json) |
+[Golden output](experiments/recurrent-chunk-golden.jsonl)

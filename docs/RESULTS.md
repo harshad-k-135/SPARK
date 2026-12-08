@@ -241,3 +241,13 @@ rising from 820 to 2716 MiB. llama.cpp measured 139.41 ms on the same
 candidate comparison. The full 20-prompt golden set passed. This path is
 opt-in using SPARK_CACHE_PREFILL=1 and remains subject to the memory
 budget. [Experiment and raw trials](../benchmarks/optimization_log.md)
+
+## Chunked recurrent prefill experiment
+
+On 512 prompt tokens and 128 generated tokens, the opt-in chunked recurrent
+path measured 308.12 ms median TTFT, compared with 540.77 ms for the
+control and 140.74 ms for llama.cpp in the candidate run. A repeat measured
+307.47 ms for SPARK and 139.83 ms for llama.cpp. All 20 golden prompts and
+all measured comparison sequences matched. The control had signs of
+background GPU activity, so the size of the improvement needs a quiet
+rerun. [Detailed experiment and raw trials](../benchmarks/optimization_log.md)
