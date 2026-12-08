@@ -235,6 +235,27 @@ extern "C" __global__ void prefill_scores(const float* q, const float* keys, flo
     if (i == 0) score[(token * 8 + h) * stride + t] = result;
 }
 
+// Eight warps each reduce 32 features; one warp combines the eight
+// partial sums. One 256-thread block produces one causal attention score.
+extern "C" __global__ void prefill_scores_warp(const float* q, const float* keys, float* score,
+                                                int start, int stride) {
+    const int token = blockIdx.y / 8, h = blockIdx.y % 8;
+    const int t = blockIdx.x, i = threadIdx.x;
+    if (t > start + token) return;
+    __shared__ float partial[8];
+    float value = q[token * 4096 + h * 512 + i] * keys[t * 512 + (h / 4) * 256 + i];
+    for (int offset = 16; offset; offset /= 2)
+        value += __shfl_down_sync(0xffffffff, value, offset);
+    if (i % 32 == 0) partial[i / 32] = value;
+    __syncthreads();
+    if (i < 32) {
+        value = i < 8 ? partial[i] : 0.f;
+        for (int offset = 16; offset; offset /= 2)
+            value += __shfl_down_sync(0xffffffff, value, offset);
+        if (i == 0) score[(token * 8 + h) * stride + t] = value / 16.f;
+    }
+}
+
 extern "C" __global__ void prefill_read(const float* q, const float* values,
                                          const float* score, float* out, int start, int stride) {
     const int token = blockIdx.y, h = blockIdx.x, i = threadIdx.x;
