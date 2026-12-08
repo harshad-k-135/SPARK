@@ -281,6 +281,41 @@ extern "C" __global__ void prefill_read(const float* q, const float* values,
     out[token * 2048 + h * 256 + i] = total / mass * sigmoid(q[token * 4096 + h * 512 + 256 + i]);
 }
 
+// One 256-thread block handles one query/head. Eight warps score eight
+// consecutive KV rows per tile; 256 lanes accumulate one output channel each.
+// Eight rows balance parallel dot products against shared memory and barriers.
+extern "C" __global__ void prefill_attention_tiled(const float* q, const float* keys,
+                                                     const float* values, float* out, int start) {
+    const int token = blockIdx.y, h = blockIdx.x, lane = threadIdx.x;
+    const int warp = lane / 32, sublane = lane % 32;
+    const int length = start + token + 1;
+    const float* query = q + token * 4096 + h * 512;
+    __shared__ float tile_scores[8];
+    float maximum = -3.402823466e+38F, mass = 0.f, total = 0.f;
+    for (int base = 0; base < length; base += 8) {
+        const int position = base + warp;
+        float score = 0.f;
+        if (position < length) {
+            const float* key = keys + position * 512 + (h / 4) * 256;
+            for (int d = sublane; d < 256; d += 32) score += query[d] * key[d];
+        }
+        for (int offset = 16; offset; offset /= 2)
+            score += __shfl_down_sync(0xffffffff, score, offset);
+        if (sublane == 0) tile_scores[warp] = position < length ? score / 16.f : -3.402823466e+38F;
+        __syncthreads();
+        for (int j = 0; j < 8 && base + j < length; ++j) {
+            const float next_maximum = fmaxf(maximum, tile_scores[j]);
+            const float old_scale = expf(maximum - next_maximum);
+            const float weight = expf(tile_scores[j] - next_maximum);
+            total = total * old_scale + weight * values[(base + j) * 512 + (h / 4) * 256 + lane];
+            mass = mass * old_scale + weight;
+            maximum = next_maximum;
+        }
+        __syncthreads();
+    }
+    out[token * 2048 + h * 256 + lane] = total / mass * sigmoid(query[256 + lane]);
+}
+
 // Packed rows follow GGUF blocks. Each warp owns one output row, and four
 // independent warps share a block. Thirty-two contiguous input lanes share
 // K-quant scale metadata and avoid writing a dequantized matrix.

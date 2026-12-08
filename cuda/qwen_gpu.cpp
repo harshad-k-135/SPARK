@@ -174,7 +174,7 @@ struct Layer {
 struct Kernels {
     CUfunction rms, residual, swiglu, convolve, delta, norm_rope, cache_kv, scores, read_attention;
     CUfunction packed_matvec, packed_embedding, unpack_matrix, q6_block_matvec, unpack_matrix_half, to_half, q4_block_matvec;
-    CUfunction prefill_scores, prefill_read, prefill_convolve, prefill_delta, prefill_scores_warp;
+    CUfunction prefill_scores, prefill_read, prefill_convolve, prefill_delta, prefill_scores_warp, prefill_attention_tiled;
     explicit Kernels(const Module& module)
         : rms(module.get("rms")), residual(module.get("residual")), swiglu(module.get("swiglu")),
           convolve(module.get("convolve")), delta(module.get("delta")),
@@ -186,7 +186,7 @@ struct Kernels {
           q4_block_matvec(module.get("q4_block_matvec")),
           prefill_scores(module.get("prefill_scores")), prefill_read(module.get("prefill_read")),
           prefill_convolve(module.get("prefill_convolve")), prefill_delta(module.get("prefill_delta")),
-          prefill_scores_warp(module.get("prefill_scores_warp")) {}
+          prefill_scores_warp(module.get("prefill_scores_warp")), prefill_attention_tiled(module.get("prefill_attention_tiled")) {}
 };
 
 constexpr int hidden = 1024, width = 3584, vocab = 248320;
@@ -238,7 +238,7 @@ struct GpuModel::Impl {
     DecodeGraph graph_mode;
     PrefillBuffers prefill_buffers{};
     bool q6_block_gemv, q4_block_gemv;
-    bool batch_attention = false, parallel_attention = false, recurrent_chunk = false, warp_scores = false;
+    bool batch_attention = false, parallel_attention = false, recurrent_chunk = false, warp_scores = false, tiled_attention = false;
     int prefill_chunk_size = default_prefill_chunk_size;
     CUdeviceptr prefill_score_buffer = 0;
     std::unique_ptr<Blas> prefill_blas;
@@ -275,6 +275,10 @@ struct GpuModel::Impl {
         parallel_attention = parallel_attention_env && std::string_view(parallel_attention_env) == "1";
         const char* warp_env = std::getenv("SPARK_WARP_SCORES");
         warp_scores = warp_env && std::string_view(warp_env) == "1";
+        const char* tiled_env = std::getenv("SPARK_TILED_ATTN");
+        tiled_attention = tiled_env && std::string_view(tiled_env) == "1";
+        if (tiled_attention && !batch_attention)
+            throw std::invalid_argument("SPARK_TILED_ATTN=1 requires SPARK_BATCH_ATTN=1");
         if (warp_scores && !parallel_attention)
             throw std::invalid_argument("SPARK_WARP_SCORES=1 requires parallel attention");
         if (parallel_attention && !batch_attention)
@@ -554,7 +558,10 @@ struct GpuModel::Impl {
                     launch(kernel.norm_rope, 8, count, 256, b.q, l.qnorm.data, 512, length, base, eps, CUdeviceptr{0});
                     launch(kernel.norm_rope, 2, count, 256, b.k, l.knorm.data, 256, length, base, eps, CUdeviceptr{0});
                     launch(kernel.cache_kv, 2, count, 256, b.k, b.v, l.keys, l.values, length, CUdeviceptr{0});
-                    if (parallel_attention) {
+                    if (tiled_attention) {
+                        launch(kernel.prefill_attention_tiled, 8, count, 256,
+                               b.q, l.keys, l.values, b.y, length);
+                    } else if (parallel_attention) {
                         const auto score_kernel = warp_scores ? kernel.prefill_scores_warp : kernel.prefill_scores;
                         launch(score_kernel, length + count, count * 8, 256,
                                b.q, l.keys, prefill_score_buffer, length, capacity);
@@ -939,6 +946,8 @@ void test_qwen_cuda_ops() {
         run(kernel.prefill_scores_warp, 2, 16, 256, parallel_q, key_cache, parallel_scores, 0, 2);
         run(kernel.prefill_read, 8, 2, 256, parallel_q, value_cache, parallel_scores, parallel_output, 0, 2);
         expect("warp-reduced causal prefill attention", parallel_output, expected_parallel);
+        run(kernel.prefill_attention_tiled, 8, 2, 256, parallel_q, key_cache, value_cache, parallel_output, 0);
+        expect("tiled causal prefill attention", parallel_output, expected_parallel);
     }
     {
         const auto qkv = data(6144), z = data(2048), alpha = data(16), beta = data(16);

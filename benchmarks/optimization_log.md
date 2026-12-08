@@ -420,3 +420,14 @@ variation. The same-session llama.cpp medians were 136.64 ms TTFT,
 - Decision **KEEP** bucketed graphs. The earlier 113.71 tokens/s comparison already used them.
 
 [Graphs off](experiments/current-graphs-off.json) | [Graphs on](experiments/cached-fp16-control.json) | [Golden output](experiments/current-graphs-golden.jsonl)
+
+## P12 - Tiled fused causal prefill attention
+
+- Baseline `3994759`; recent profile recorded 80.38 ms in prefill score kernels over a full process capture.
+- Hypothesis. Combining score calculation, online softmax and value accumulation in eight-key tiles reduces intermediate traffic and improves 512-token TTFT.
+- Change. `cuda/kernels/qwen_ops.cuh` and `cuda/qwen_gpu.cpp` add the opt-in `SPARK_TILED_ATTN=1` path. `benchmark/comparison/compare_cuda.cjs` records the flag.
+- Correctness. CUDA kernel tests and all 20 golden prompts of 64 generated tokens passed. All ten measured sequences matched llama.cpp.
+- Results. Five warmups and ten trials, 512 input and 128 output tokens. Same binary with tiled attention off versus on yielded median TTFT 195.99 to 171.43 ms (-12.53%), prefill 2639.37 to 3019.99 tokens/s, decode 113.00 to 113.33 tokens/s, P95 decode latency 1129.24 to 1130.55 ms, and median sampled peak board VRAM 1810 to 1813 MiB. Runs were sequential.
+- Decision **KEEP as opt-in** for the measured prefill win. The parallel score-buffer implementation remains available.
+
+[Control](experiments/tiled-attention-control.json) | [Candidate](experiments/tiled-attention-candidate.json) | [Golden](experiments/tiled-attention-golden.jsonl)
